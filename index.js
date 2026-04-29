@@ -1,41 +1,48 @@
+process.env.KAFKAJS_NO_PARTITIONER_WARNING = '1'; // Silences the warning
 const { Kafka, Partitioners } = require('kafkajs');
+const { EventSource } = require('eventsource'); // Changed this line
 
 const kafka = new Kafka({
-  clientId: 'my-app',
-  brokers: ['localhost:9092'],
-  retry: {
-    initialRetryTime: 100,
-    retries: 8 // Give it more chances to find the topic
-  }
+  clientId: 'wikimedia-producer',
+  brokers: ['localhost:9092']
 });
 
-// Fix the warning by using the LegacyPartitioner
 const producer = kafka.producer({ createPartitioner: Partitioners.LegacyPartitioner });
-const consumer = kafka.consumer({ groupId: 'test-group' });
+const url = 'https://stream.wikimedia.org/v2/stream/mediawiki.recentchange';
 
 const run = async () => {
   await producer.connect();
-  await consumer.connect();
-  console.log("Connected to Kafka!");
+  console.log("Connected to Kafka. Starting Wikimedia stream...");
 
-  await consumer.subscribe({ topic: 'my-new-topic', fromBeginning: true });
+  const eventSource = new EventSource(url);
 
-  // Start consumer
-  consumer.run({
-    eachMessage: async ({ topic, partition, message }) => {
-      console.log(`[Received]: ${message.value.toString()} from Partition ${partition}`);
-    },
-  });
+  eventSource.onmessage = async (event) => {
+    try {
+      // Wikimedia events can be large, so we just log a tiny bit of info
+      const data = JSON.parse(event.data);
+      
+      await producer.send({
+        topic: 'wikimedia',
+        messages: [{ value: event.data }],
+      });
+      
+      console.log(`[Sent] Edit by ${data.user} on ${data.server_name}`);
+    } catch (err) {
+      // Sometimes heartbeat events aren't valid JSON, we can skip those
+    }
+  };
 
-  // WAIT a moment for metadata to sync
-  console.log("Waiting for metadata sync...");
-  await new Promise(resolve => setTimeout(resolve, 2000));
+  eventSource.onerror = (error) => {
+    console.error("EventSource failed:", error);
+  };
 
-  console.log("Sending test message...");
-  await producer.send({
-    topic: 'my-new-topic',
-    messages: [{ value: 'Testing metadata stability1!' }],
-  });
+  // Stop after 40 seconds
+  setTimeout(async () => {
+    console.log("40 seconds up! Shutting down...");
+    eventSource.close();
+    await producer.disconnect();
+    process.exit(0);
+  }, 40000);
 };
 
 run().catch(console.error);
