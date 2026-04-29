@@ -42,7 +42,7 @@ const run = async () => {
     eventSource.close();
     await producer.disconnect();
     process.exit(0);
-  }, 40000);
+  }, 6000);
 };
 
 run().catch(console.error);
