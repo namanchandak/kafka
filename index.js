@@ -1,13 +1,17 @@
 process.env.KAFKAJS_NO_PARTITIONER_WARNING = '1'; // Silences the warning
 const { Kafka, Partitioners } = require('kafkajs');
 const { EventSource } = require('eventsource'); // Changed this line
+// const SnappyCodec = require('kafkajs-snappy'); // Import Snappy
 
 const kafka = new Kafka({
   clientId: 'wikimedia-producer',
   brokers: ['localhost:9092']
 });
 
-const producer = kafka.producer({ createPartitioner: Partitioners.LegacyPartitioner });
+const producer = kafka.producer({ createPartitioner: Partitioners.LegacyPartitioner, 
+  // batchSize: 1638, 
+  // maxWaitTime: 15  , 
+});
 const url = 'https://stream.wikimedia.org/v2/stream/mediawiki.recentchange';
 
 const run = async () => {
@@ -23,6 +27,9 @@ const run = async () => {
       
       await producer.send({
         topic: 'wikimedia',
+        acks: -1,
+        // compression: CompressionTypes.Snappy,
+        
         messages: [{ value: event.data }],
       });
       
@@ -42,7 +49,7 @@ const run = async () => {
     eventSource.close();
     await producer.disconnect();
     process.exit(0);
-  }, 6000);
+  }, 10000);
 };
 
 run().catch(console.error);
