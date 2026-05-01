@@ -1,53 +1,70 @@
+const { Kafka } = require('kafkajs');
 const { Client } = require('@opensearch-project/opensearch');
 
-// Initialize the client
-// Since security is disabled in your docker-compose, we use http
-const client = new Client({
-  node: 'http://localhost:9200',
+// 1. Initialize OpenSearch Client
+const osClient = new Client({
+    node: 'http://localhost:9200',
 });
 
-const indexName = 'wikimedia_edits';
+// 2. Initialize Kafka
+const kafka = new Kafka({
+    clientId: 'opensearch-consumer',
+    brokers: ['localhost:9092']
+});
 
-async function createIndex() {
-  try {
-    // 1. Check if index already exists
-    const exists = await client.indices.exists({ index: indexName });
+const consumer = kafka.consumer({ groupId: 'wikimedia-os-group' });
 
-    if (exists.body) {
-      console.log(`Index "${indexName}" already exists.`);
-      return;
-    }
+const run = async () => {
+    await consumer.connect();
+    await consumer.subscribe({ topic: 'wikimedia', fromBeginning: true });
 
-    // 2. Create the index with optional mappings
-    console.log(`Creating index: ${indexName}...`);
-    await client.indices.create({
-      index: indexName,
-      body: {
-        settings: {
-          index: {
-            number_of_shards: 1,
-            number_of_replicas: 0, // Set to 0 for single-node dev
-          },
+    console.log("🚀 Consumer started. Polling Kafka and pushing to OpenSearch...");
+
+    await consumer.run({
+        // Using eachBatch instead of eachMessage for much better performance
+        eachBatch: async ({ batch, resolveOffset, heartbeat }) => {
+            const operations = [];
+
+            for (let message of batch.messages) {
+                try {
+                    const rawData = JSON.parse(message.value.toString());
+                    
+                    // Wikimedia provides a unique ID, otherwise use Kafka coordinates
+                    const docId = rawData.id || `${batch.partition}-${message.offset}`;
+
+
+                    console.log(`Processing Message ID: ${docId}`);
+
+                    // OpenSearch Bulk Format: [Action, Document, Action, Document...]
+                    operations.push({ index: { _index: 'wikimedia_edits', _id: docId } });
+                    operations.push({
+                        user: rawData.user,
+                        title: rawData.title,
+                        comment: rawData.comment,
+                        server_name: rawData.server_name,
+                        timestamp: rawData.meta ? rawData.meta.dt : new Date().toISOString(),
+                    });
+
+                    resolveOffset(message.offset);
+                } catch (e) {
+                    console.error("Skipping malformed message");
+                }
+            }
+
+            if (operations.length > 0) {
+                const { body: bulkResponse } = await osClient.bulk({ refresh: true, body: operations });
+                
+                if (bulkResponse.errors) {
+                    console.error("Some documents failed to index");
+                } else {
+                    console.log(`Successfully indexed batch of ${batch.messages.length} messages.`);
+                }
+            }
+
+            // Tell Kafka we are still alive
+            await heartbeat();
         },
-        mappings: {
-          properties: {
-            user: { type: 'keyword' },
-            title: { type: 'text' },
-            comment: { type: 'text' },
-            timestamp: { type: 'date' },
-            server_name: { type: 'keyword' }
-          },
-        },
-      },
     });
+};
 
-    console.log(`Successfully created index: ${indexName}`);
-  } catch (error) {
-    console.error('Error creating OpenSearch index:', error);
-  } finally {
-    // Optional: close connection if this is a standalone script
-    // process.exit(); 
-  }
-}
-
-createIndex();
+run().catch(console.error);
