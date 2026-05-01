@@ -31,13 +31,14 @@ const run = async () => {
                     
                     // Wikimedia provides a unique ID, otherwise use Kafka coordinates
                     const docId = rawData.id || `${batch.partition}-${message.offset}`;
-
+                    const uniqueId = rawData.meta.id;
 
                     console.log(`Processing Message ID: ${docId}`);
 
                     // OpenSearch Bulk Format: [Action, Document, Action, Document...]
-                    operations.push({ index: { _index: 'wikimedia_edits', _id: docId } });
+                    operations.push({ index: { _index: 'wikimedia_edits', _id: uniqueId } });
                     operations.push({
+                        id: rawData.meta.id,
                         user: rawData.user,
                         title: rawData.title,
                         comment: rawData.comment,
