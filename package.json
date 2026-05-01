@@ -11,6 +11,7 @@
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
+    "@opensearch-project/opensearch": "^3.6.0",
     "eventsource": "^4.1.0",
     "kafkajs": "^2.2.4",
     "kafkajs-snappy": "^1.1.0"
