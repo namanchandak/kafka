@@ -17,6 +17,8 @@ const run = async () => {
   await consumer.subscribe({ topic: 'wikimedia', fromBeginning: true });
 
   await consumer.run({
+
+    // autoCommit: false,
     eachMessage: async ({ topic, partition, message }) => {
       try {
         const rawValue = message.value.toString();
@@ -31,6 +33,16 @@ Comment: ${json.comment || 'No comment'}
 URL: ${json.meta.uri}
 Partition: ${partition} | Offset: ${message.offset}
         `);
+
+      //   await consumer.commitOffsets([
+      //   {
+      //     topic,
+      //     partition,
+      //     // We commit (current offset + 1) to tell Kafka where to START next time
+      //     offset: (BigInt(message.offset) + 1n).toString()
+      //   }
+      // ]);
+
       } catch (err) {
         console.log("Received a non-JSON heartbeat or message.");
       }
